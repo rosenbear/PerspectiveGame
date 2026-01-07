@@ -1,0 +1,814 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Perspective Practice</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap');
+        
+        body {
+            font-family: 'JetBrains Mono', monospace;
+            background-color: #111827; /* Gray 900 */
+            overflow: hidden;
+            touch-action: none; /* Prevent scrolling while drawing */
+        }
+
+        #canvas-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        #three-canvas {
+            z-index: 0;
+        }
+
+        #draw-canvas {
+            z-index: 10;
+            cursor: crosshair;
+        }
+
+        .ui-layer {
+            position: absolute;
+            z-index: 20;
+            pointer-events: none; /* Let clicks pass through to canvas unless on a button */
+        }
+
+        .interactive-ui {
+            pointer-events: auto;
+        }
+        
+        /* Score Flash Animation */
+        @keyframes flash-score {
+            0% { transform: scale(1); color: white; }
+            50% { transform: scale(1.5); color: #34D399; } /* Green-400 */
+            100% { transform: scale(1); color: white; }
+        }
+        
+        .score-pop {
+            animation: flash-score 0.5s ease-out;
+        }
+        
+        /* Minimal scrollbar hide */
+        ::-webkit-scrollbar { display: none; }
+    </style>
+</head>
+<body>
+
+    <div id="canvas-container">
+        <!-- 3D Scene Layer -->
+        <canvas id="three-canvas"></canvas>
+        <!-- 2D Drawing Layer -->
+        <canvas id="draw-canvas"></canvas>
+
+        <!-- Top UI: Round Info -->
+        <div class="ui-layer top-0 left-0 w-full flex justify-center pt-6 gap-4">
+            <div class="bg-gray-800/80 backdrop-blur border border-gray-600 px-6 py-3 rounded-xl shadow-lg text-center interactive-ui">
+                <div class="text-xs text-gray-400 uppercase tracking-widest">Draw Target</div>
+            </div>
+            
+            <!-- Mode Toggle -->
+            <button id="btn-mode" class="bg-gray-800/80 hover:bg-gray-700 backdrop-blur border border-gray-600 px-4 py-3 rounded-xl shadow-lg text-white font-bold transition-colors interactive-ui uppercase text-xs tracking-widest">
+                Mode: Cube
+            </button>
+        </div>
+
+        <!-- Top Right: Score & Stats -->
+        <div class="ui-layer top-6 right-6 w-48 text-right interactive-ui flex flex-col items-end gap-4">
+            <!-- Instructions (Hidden on Mobile) -->
+            <div class="hidden md:block">
+                <p class="text-gray-500 text-xs leading-relaxed">
+                    Draw the letter on the <span class="text-yellow-400">highlighted area</span>.
+                    <br>Follow the <span class="text-red-400 font-bold">Compass</span> for orientation.
+                </p>
+            </div>
+
+            <!-- Score Board -->
+            <div class="bg-gray-800/90 backdrop-blur border border-gray-600 p-4 rounded-xl shadow-lg w-full">
+                <div class="flex justify-between items-baseline mb-1">
+                    <span class="text-xs text-gray-400 uppercase">Score</span>
+                    <span id="current-score" class="text-2xl font-bold text-white">--</span>
+                </div>
+                <div class="w-full bg-gray-700 h-1 rounded-full mb-3 overflow-hidden">
+                    <div id="score-bar" class="bg-blue-500 h-full w-0 transition-all duration-500"></div>
+                </div>
+                <div class="flex justify-between items-center pt-2 border-t border-gray-700">
+                    <span class="text-xs text-gray-500">Average</span>
+                    <span id="average-score" class="text-sm font-bold text-blue-400">0%</span>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Bottom Left: Flat Reference -->
+        <div class="ui-layer bottom-8 left-8 interactive-ui">
+            <div class="bg-gray-800/90 backdrop-blur border border-gray-500 p-4 rounded-xl shadow-2xl">
+                <div class="text-xs text-gray-400 uppercase tracking-widest mb-2 text-center">Reference</div>
+                <div class="relative w-32 h-32 border-2 border-white/20 bg-gray-900 flex items-center justify-center rounded-lg overflow-hidden">
+                    <!-- Grid Lines for extra help -->
+                    <div class="absolute inset-0 grid grid-cols-2 grid-rows-2">
+                        <div class="border-r border-b border-white/5"></div>
+                        <div class="border-b border-white/5"></div>
+                        <div class="border-r border-white/5"></div>
+                        <div></div>
+                    </div>
+                    <!-- The Flat Letter (Updated to Outline Style) -->
+                    <div id="reference-letter" class="text-7xl text-transparent relative z-10" style="-webkit-text-stroke: 1px white;">?</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Bottom UI: Controls -->
+        <div class="ui-layer bottom-0 right-0 w-full md:w-auto pb-8 pr-0 md:pr-8 flex flex-col items-center md:items-end gap-4 interactive-ui">
+            
+            <div class="flex gap-4">
+                <button id="btn-clear" class="bg-gray-700 hover:bg-gray-600 text-white px-6 py-3 rounded-lg font-bold transition-colors border border-gray-600">
+                    Clear
+                </button>
+                <button id="btn-reveal" class="bg-blue-600 hover:bg-blue-500 text-white px-8 py-3 rounded-lg font-bold transition-colors shadow-lg shadow-blue-900/50">
+                    Reveal
+                </button>
+                <button id="btn-next" class="hidden bg-green-600 hover:bg-green-500 text-white px-8 py-3 rounded-lg font-bold transition-colors shadow-lg shadow-green-900/50">
+                    Next Round
+                </button>
+            </div>
+            
+            <div class="text-gray-600 text-xs pr-4 md:pr-0">
+                Pressure: <span id="pressure-status" class="text-gray-400">Off</span>
+            </div>
+        </div>
+    </div>
+
+<script>
+    // --- Configuration ---
+    const CONFIG = {
+        cubeSize: 3.5,
+        lineBaseWidth: 1.5,
+        lineMaxWidth: 4,
+        colors: {
+            bg: 0x111827,
+            cubeEdge: 0x4B5563, // Gray 600
+            cubeFace: 0x1F2937, // Gray 800
+            highlightFace: 0x374151, // Gray 700
+            highlightEdge: 0xFBBF24, // Amber 400
+            ink: '#F87171', // Red-400 for user ink
+            reveal: '#34D399' // Green-400 for answer
+        }
+    };
+
+    // --- Global State ---
+    let state = {
+        mode: 'cube', // 'cube' or 'cylinder'
+        currentLetter: 'A',
+        isRevealed: false,
+        
+        // Cube Specific
+        activeFaceIndex: 0, 
+        activeFaceRotation: 0, 
+        
+        // Cylinder Specific
+        activeCylAngle: 0,
+        
+        isBackFace: false,     
+        isDrawing: false,
+        pressureSupported: false,
+        
+        // Data Handling
+        strokes: [],           // Array of arrays of points [[p1, p2...], [p1, p2...]]
+        hitMaskData: null,     
+        
+        // Scoring
+        scores: []             
+    };
+
+    // --- 3D Scene Setup (Three.js) ---
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(CONFIG.colors.bg);
+    
+    // Camera
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.z = 10;
+
+    // Renderer
+    const renderer = new THREE.WebGLRenderer({ 
+        canvas: document.getElementById('three-canvas'), 
+        antialias: true,
+        alpha: false 
+    });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+    const raycaster = new THREE.Raycaster();
+
+    // Lights
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+    scene.add(ambientLight);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    dirLight.position.set(5, 10, 7);
+    scene.add(dirLight);
+
+    // --- Groups ---
+    const mainGroup = new THREE.Group();
+    scene.add(mainGroup);
+    
+    // Store references
+    let faceMeshes = []; // Cube faces
+    let cylinderMesh = null;
+    let cylinderTargetMesh = null; // The curved label
+    let compassMesh = null;
+
+    // --- Compass Texture ---
+    function createCompassTexture() {
+        const size = 256;
+        const c = document.createElement('canvas');
+        c.width = size;
+        c.height = size;
+        const ctx = c.getContext('2d');
+        
+        ctx.clearRect(0,0,size,size);
+        
+        // Background Circle
+        ctx.beginPath();
+        ctx.arc(size/2, size/2, size/2 - 10, 0, Math.PI*2);
+        ctx.fillStyle = 'rgba(0,0,0,0.6)';
+        ctx.fill();
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        
+        // Arrow pointing Up (North)
+        ctx.beginPath();
+        ctx.moveTo(size/2, 40); // Tip
+        ctx.lineTo(size/2 + 30, 120); // Right Base
+        ctx.lineTo(size/2, 100); // Notch
+        ctx.lineTo(size/2 - 30, 120); // Left Base
+        ctx.closePath();
+        ctx.fillStyle = '#F87171'; // Red-400
+        ctx.fill();
+
+        // N Text
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = 'bold 80px "JetBrains Mono"';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('N', size/2, 180);
+
+        return new THREE.CanvasTexture(c);
+    }
+
+    // Initialize Compass Object
+    const compassTexture = createCompassTexture();
+    compassMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.8, 0.8),
+        new THREE.MeshBasicMaterial({ 
+            map: compassTexture, 
+            transparent: true, 
+            depthTest: false,
+            side: THREE.DoubleSide
+        })
+    );
+    compassMesh.renderOrder = 999; 
+
+    // --- Scene Building Functions ---
+
+    function buildCube() {
+        faceMeshes = [];
+        const geometry = new THREE.PlaneGeometry(CONFIG.cubeSize, CONFIG.cubeSize);
+        
+        const faceTransforms = [
+            { pos: [0, 0, CONFIG.cubeSize/2], rot: [0, 0, 0] },          // Front
+            { pos: [0, 0, -CONFIG.cubeSize/2], rot: [0, Math.PI, 0] },   // Back
+            { pos: [CONFIG.cubeSize/2, 0, 0], rot: [0, Math.PI/2, 0] },  // Right
+            { pos: [-CONFIG.cubeSize/2, 0, 0], rot: [0, -Math.PI/2, 0] },// Left
+            { pos: [0, CONFIG.cubeSize/2, 0], rot: [-Math.PI/2, 0, 0] }, // Top
+            { pos: [0, -CONFIG.cubeSize/2, 0], rot: [Math.PI/2, 0, 0] }  // Bottom
+        ];
+
+        faceTransforms.forEach((t, i) => {
+            const mat = new THREE.MeshBasicMaterial({
+                color: CONFIG.colors.cubeFace,
+                transparent: true,
+                opacity: 0.2,
+                side: THREE.DoubleSide,
+                depthWrite: false
+            });
+            const mesh = new THREE.Mesh(geometry, mat);
+            mesh.position.set(...t.pos);
+            mesh.rotation.set(...t.rot);
+            mesh.userData = { index: i, type: 'cubeFace' }; 
+            
+            const edges = new THREE.EdgesGeometry(geometry);
+            const line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: CONFIG.colors.cubeEdge }));
+            mesh.add(line);
+            mesh.userData.edges = line;
+            
+            mainGroup.add(mesh);
+            faceMeshes.push(mesh);
+        });
+    }
+
+    function buildCylinder() {
+        const radius = CONFIG.cubeSize / 2;
+        const height = CONFIG.cubeSize;
+        
+        // 1. Ghost Body (Transparent cylinder)
+        const cylGeo = new THREE.CylinderGeometry(radius, radius, height, 32, 1, false);
+        const cylMat = new THREE.MeshBasicMaterial({
+            color: CONFIG.colors.cubeFace,
+            transparent: true,
+            opacity: 0.2,
+            depthWrite: false,
+            side: THREE.DoubleSide
+        });
+        cylinderMesh = new THREE.Mesh(cylGeo, cylMat);
+        
+        // Edges for Cylinder
+        const edges = new THREE.EdgesGeometry(cylGeo);
+        const line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: CONFIG.colors.cubeEdge, transparent: true, opacity: 0.5 }));
+        cylinderMesh.add(line);
+        mainGroup.add(cylinderMesh);
+
+        // 2. Target Label (Curved Plane)
+        // Theta = Height / Radius = 3.5 / 1.75 = 2.0 Radians.
+        const thetaLength = 2.0; 
+        const labelRadius = radius + 0.01; // Slightly offset to prevent z-fighting
+        
+        const labelGeo = new THREE.CylinderGeometry(labelRadius, labelRadius, height, 32, 1, true, -thetaLength/2, thetaLength);
+        
+        const posAttribute = labelGeo.attributes.position;
+        const uvAttribute = labelGeo.attributes.uv;
+        
+        // Manually remap UVs for the label so the texture covers the whole label face
+        for (let i = 0; i < uvAttribute.count; i++) {
+            // Get angle of point
+            const x = posAttribute.getX(i);
+            const z = posAttribute.getZ(i);
+            const angle = Math.atan2(x, z); // Standard polar angle
+            
+            // Map angle (-1 to 1) to U (0 to 1)
+            const u = (angle + thetaLength/2) / thetaLength;
+            uvAttribute.setX(i, u); 
+        }
+        labelGeo.attributes.uv.needsUpdate = true;
+
+        const labelMat = new THREE.MeshBasicMaterial({
+            color: CONFIG.colors.highlightFace,
+            transparent: true,
+            opacity: 0.0, // Invisible until active
+            side: THREE.DoubleSide
+        });
+        
+        cylinderTargetMesh = new THREE.Mesh(labelGeo, labelMat);
+        cylinderTargetMesh.userData = { type: 'cylinderLabel' };
+        
+        // Add Edges to Label so we can see the target area
+        const labelEdges = new THREE.EdgesGeometry(labelGeo);
+        const labelLine = new THREE.LineSegments(labelEdges, new THREE.LineBasicMaterial({ color: CONFIG.colors.highlightEdge }));
+        cylinderTargetMesh.add(labelLine);
+        cylinderTargetMesh.userData.edges = labelLine;
+
+        mainGroup.add(cylinderTargetMesh);
+    }
+
+    function initSceneObjects() {
+        // Clear Group
+        while(mainGroup.children.length > 0){ 
+            mainGroup.remove(mainGroup.children[0]); 
+        }
+        faceMeshes = [];
+        cylinderMesh = null;
+        cylinderTargetMesh = null;
+
+        if (state.mode === 'cube') {
+            buildCube();
+        } else {
+            buildCylinder();
+        }
+    }
+
+    // --- 2D Drawing Setup ---
+    const drawCanvas = document.getElementById('draw-canvas');
+    const ctx = drawCanvas.getContext('2d');
+    
+    function resizeCanvases() {
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h);
+        const dpr = window.devicePixelRatio || 1;
+        drawCanvas.width = w * dpr;
+        drawCanvas.height = h * dpr;
+        ctx.scale(dpr, dpr);
+        drawCanvas.style.width = w + 'px';
+        drawCanvas.style.height = h + 'px';
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+    }
+    window.addEventListener('resize', resizeCanvases);
+    resizeCanvases();
+
+    // --- Input Handling ---
+    let points = [];
+    function getPoint(e) {
+        const rect = drawCanvas.getBoundingClientRect();
+        return {
+            x: e.clientX - rect.left,
+            y: e.clientY - rect.top,
+            pressure: e.pressure !== undefined ? e.pressure : 0.5
+        };
+    }
+
+    drawCanvas.addEventListener('pointerdown', (e) => {
+        if(state.isRevealed) return;
+        drawCanvas.setPointerCapture(e.pointerId);
+        state.isDrawing = true;
+        
+        if(e.pointerType === 'pen' && e.pressure !== 0.5) {
+            state.pressureSupported = true;
+            document.getElementById('pressure-status').innerText = "Active";
+            document.getElementById('pressure-status').className = "text-green-400 font-bold";
+        }
+        const p = getPoint(e);
+        points = [p];
+        
+        // Start a new stroke
+        state.strokes.push([p]);
+        
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, (CONFIG.lineBaseWidth + (p.pressure * CONFIG.lineMaxWidth))/2, 0, Math.PI * 2);
+        ctx.fillStyle = CONFIG.colors.ink;
+        ctx.fill();
+    });
+
+    drawCanvas.addEventListener('pointermove', (e) => {
+        if (!state.isDrawing) return;
+        const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+        
+        events.forEach(event => {
+            const p = getPoint(event);
+            points.push(p);
+            
+            // Add point to current stroke
+            if (state.strokes.length > 0) {
+                state.strokes[state.strokes.length - 1].push(p);
+            }
+
+            if (points.length < 2) return;
+            const p1 = points[points.length - 2];
+            const p2 = points[points.length - 1];
+            const width = CONFIG.lineBaseWidth + (p2.pressure * CONFIG.lineMaxWidth);
+            ctx.beginPath();
+            ctx.moveTo(p1.x, p1.y);
+            ctx.lineTo(p2.x, p2.y); 
+            ctx.strokeStyle = CONFIG.colors.ink;
+            ctx.lineWidth = width;
+            ctx.stroke();
+        });
+    });
+
+    drawCanvas.addEventListener('pointerup', () => { state.isDrawing = false; points = []; });
+
+    // --- Game Logic ---
+
+    function generateLetterData(letter) {
+        const size = 512;
+        const displayC = document.createElement('canvas');
+        displayC.width = size;
+        displayC.height = size;
+        const dCtx = displayC.getContext('2d');
+        dCtx.clearRect(0,0,size,size);
+        dCtx.strokeStyle = CONFIG.colors.reveal;
+        dCtx.lineWidth = 15;
+        dCtx.strokeRect(10,10,size-20,size-20);
+        dCtx.lineWidth = 4; 
+        dCtx.strokeStyle = CONFIG.colors.reveal;
+        dCtx.font = `normal ${size * 0.7}px "JetBrains Mono", monospace`;
+        dCtx.textAlign = 'center';
+        dCtx.textBaseline = 'middle';
+        dCtx.strokeText(letter, size/2, size/2);
+
+        const maskC = document.createElement('canvas');
+        maskC.width = size;
+        maskC.height = size;
+        const mCtx = maskC.getContext('2d');
+        mCtx.clearRect(0,0,size,size);
+        mCtx.lineWidth = 60; // Thicker mask for tolerance
+        mCtx.lineCap = 'round';
+        mCtx.lineJoin = 'round';
+        mCtx.strokeStyle = 'red';
+        mCtx.font = `normal ${size * 0.7}px "JetBrains Mono", monospace`;
+        mCtx.textAlign = 'center';
+        mCtx.textBaseline = 'middle';
+        mCtx.strokeText(letter, size/2, size/2);
+        
+        state.hitMaskData = mCtx.getImageData(0, 0, size, size);
+
+        const tex = new THREE.CanvasTexture(displayC);
+        tex.center.set(0.5, 0.5); 
+        return tex;
+    }
+
+    function getRandomLetter() {
+        const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        return chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+
+    // Helper: Screen Y projection for "Up" detection
+    const getScreenY = (obj, localVec) => {
+        const v = localVec.clone();
+        v.applyMatrix4(obj.matrixWorld); 
+        v.project(camera); 
+        return v.y; 
+    };
+
+    function resetGame() {
+        state.isRevealed = false;
+        state.currentLetter = getRandomLetter();
+        state.strokes = []; // Reset strokes
+        document.getElementById('reference-letter').innerText = state.currentLetter;
+        document.getElementById('current-score').innerText = "--";
+        document.getElementById('current-score').classList.remove('score-pop');
+        document.getElementById('score-bar').style.width = '0%';
+        document.getElementById('score-bar').className = "bg-gray-500 h-full w-0 transition-all duration-500";
+        
+        ctx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+
+        // 1. Random World Rotation
+        mainGroup.rotation.x = Math.random() * Math.PI * 2;
+        mainGroup.rotation.y = Math.random() * Math.PI * 2;
+        mainGroup.rotation.z = Math.random() * Math.PI * 2;
+        mainGroup.updateMatrixWorld(true);
+
+        const viewVec = new THREE.Vector3(0, 0, 1);
+
+        // --- CUBE LOGIC ---
+        if (state.mode === 'cube') {
+            const targetFaceIndex = Math.floor(Math.random() * 6);
+            let bestRotation = 0;
+            let isBackFace = false;
+
+            faceMeshes.forEach((mesh, index) => {
+                if (mesh.getObjectById(compassMesh.id)) mesh.remove(compassMesh);
+                mesh.material.map = null;
+                mesh.material.needsUpdate = true;
+                mesh.material.color.setHex(CONFIG.colors.cubeFace);
+                mesh.material.opacity = 0.2;
+                mesh.userData.edges.material.color.setHex(CONFIG.colors.cubeEdge);
+
+                if (index === targetFaceIndex) {
+                    const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(mesh.getWorldQuaternion(new THREE.Quaternion()));
+                    isBackFace = normal.dot(viewVec) < 0;
+
+                    // Find "Up"
+                    const scores = [
+                        { rot: 0, score: getScreenY(mesh, new THREE.Vector3(0, 1, 0)) },
+                        { rot: Math.PI/2, score: getScreenY(mesh, new THREE.Vector3(-1, 0, 0)) },
+                        { rot: Math.PI, score: getScreenY(mesh, new THREE.Vector3(0, -1, 0)) },
+                        { rot: -Math.PI/2, score: getScreenY(mesh, new THREE.Vector3(1, 0, 0)) }
+                    ];
+                    scores.sort((a,b) => b.score - a.score);
+                    bestRotation = scores[0].rot;
+                }
+            });
+
+            state.activeFaceIndex = targetFaceIndex;
+            state.activeFaceRotation = bestRotation;
+            state.isBackFace = isBackFace;
+
+            const activeMesh = faceMeshes[targetFaceIndex];
+            activeMesh.material.color.setHex(CONFIG.colors.highlightFace);
+            activeMesh.material.opacity = 0.5;
+            activeMesh.userData.edges.material.color.setHex(CONFIG.colors.highlightEdge);
+            
+            // Add Compass to Cube Face
+            activeMesh.add(compassMesh);
+            compassMesh.position.set(0, 0, 0.05);
+            compassMesh.rotation.set(0, 0, bestRotation);
+            compassMesh.scale.set(1, 1, 1);
+            if (state.isBackFace) compassMesh.scale.x = -1;
+            const offset = (CONFIG.cubeSize / 2) - 0.5;
+            compassMesh.translateY(offset);
+            compassMesh.translateX(offset);
+
+        // --- CYLINDER LOGIC ---
+        } else {
+            // Pick Random Angle along cylinder
+            const randomAngle = Math.random() * Math.PI * 2;
+            state.activeCylAngle = randomAngle;
+            
+            // Rotate the Target Label Mesh to this angle
+            cylinderTargetMesh.rotation.y = randomAngle;
+            cylinderTargetMesh.updateMatrixWorld();
+            
+            // Check if Backface
+            const labelNormal = new THREE.Vector3(0, 0, 1); // Front of label
+            labelNormal.applyQuaternion(cylinderTargetMesh.getWorldQuaternion(new THREE.Quaternion()));
+            state.isBackFace = labelNormal.dot(viewVec) < 0;
+
+            // Highlight Label
+            cylinderTargetMesh.material.opacity = 0.5;
+            cylinderTargetMesh.userData.edges.material.color.setHex(CONFIG.colors.highlightEdge);
+            cylinderTargetMesh.material.map = null;
+            cylinderTargetMesh.material.needsUpdate = true;
+
+            // Add Compass to TOP CAP
+            cylinderMesh.add(compassMesh);
+            const halfHeight = CONFIG.cubeSize / 2;
+            compassMesh.position.set(0, halfHeight + 0.05, 0);
+            
+            // Sync rotation to point to angle
+            compassMesh.rotation.set(-Math.PI / 2, 0, 0); // Lay flat
+            compassMesh.rotation.z = -randomAngle + Math.PI; 
+            
+            compassMesh.scale.set(1, 1, 1);
+        }
+
+        document.getElementById('btn-reveal').classList.remove('hidden');
+        document.getElementById('btn-next').classList.add('hidden');
+    }
+
+    function calculateScore() {
+        if(state.strokes.length === 0) return 0;
+
+        let totalLength = 0;
+        let validLength = 0;
+
+        let targetMesh;
+        if (state.mode === 'cube') {
+            targetMesh = faceMeshes[state.activeFaceIndex];
+        } else {
+            targetMesh = cylinderTargetMesh;
+        }
+
+        const width = 512;
+        const height = 512;
+
+        // Iterate through all strokes and their segments
+        state.strokes.forEach(stroke => {
+            for (let i = 1; i < stroke.length; i++) {
+                const p1 = stroke[i-1];
+                const p2 = stroke[i];
+
+                // Calculate screen distance
+                const dx = p2.x - p1.x;
+                const dy = p2.y - p1.y;
+                const dist = Math.sqrt(dx*dx + dy*dy);
+                
+                totalLength += dist;
+
+                // Check Midpoint
+                const midX = (p1.x + p2.x) / 2;
+                const midY = (p1.y + p2.y) / 2;
+
+                const mouse = new THREE.Vector2();
+                mouse.x = (midX / window.innerWidth) * 2 - 1;
+                mouse.y = -(midY / window.innerHeight) * 2 + 1;
+
+                raycaster.setFromCamera(mouse, camera);
+                const intersects = raycaster.intersectObject(targetMesh);
+
+                if (intersects.length > 0) {
+                    let uv = intersects[0].uv;
+                    
+                    let u = uv.x;
+                    let v = uv.y;
+
+                    if (state.mode === 'cube') {
+                        u -= 0.5; 
+                        v -= 0.5;
+
+                        if (state.isBackFace) u *= -1;
+
+                        const rot = state.activeFaceRotation;
+                        const ru = u * Math.cos(rot) - v * Math.sin(rot);
+                        const rv = u * Math.sin(rot) + v * Math.cos(rot);
+                        
+                        u = ru + 0.5;
+                        v = rv + 0.5;
+                    } else {
+                        // Cylinder Logic
+                        if (state.isBackFace) {
+                             u = 1 - u; 
+                        }
+                    }
+
+                    // Check Mask
+                    const px = Math.floor(u * width);
+                    const canvasY = Math.floor((1 - v) * height);
+
+                    if (px >= 0 && px < width && canvasY >= 0 && canvasY < height) {
+                        const index = (canvasY * width + px) * 4;
+                        const alpha = state.hitMaskData.data[index + 3];
+                        // If pixel is visible in mask, this length counts
+                        if (alpha > 50) {
+                            validLength += dist;
+                        }
+                    }
+                }
+            }
+        });
+
+        if (totalLength === 0) return 0;
+        return Math.round((validLength / totalLength) * 100);
+    }
+
+    function updateScoreUI(score) {
+        state.scores.push(score);
+        const average = Math.round(state.scores.reduce((a, b) => a + b, 0) / state.scores.length);
+
+        const scoreEl = document.getElementById('current-score');
+        const avgEl = document.getElementById('average-score');
+        const barEl = document.getElementById('score-bar');
+
+        scoreEl.innerText = score + '%';
+        avgEl.innerText = average + '%';
+        
+        let colorClass = 'bg-red-500';
+        if(score > 50) colorClass = 'bg-yellow-500';
+        if(score > 80) colorClass = 'bg-green-500';
+        
+        barEl.className = `${colorClass} h-full transition-all duration-1000`;
+        setTimeout(() => { barEl.style.width = score + '%'; }, 50);
+
+        scoreEl.classList.remove('score-pop');
+        void scoreEl.offsetWidth; 
+        scoreEl.classList.add('score-pop');
+    }
+
+    function reveal() {
+        if(state.isRevealed) return;
+        state.isRevealed = true;
+
+        const texture = generateLetterData(state.currentLetter);
+        
+        let mesh;
+        if (state.mode === 'cube') {
+            texture.center.set(0.5, 0.5); 
+            texture.rotation = state.activeFaceRotation; 
+            if (state.isBackFace) texture.repeat.x = -1;
+            mesh = faceMeshes[state.activeFaceIndex];
+        } else {
+            // Cylinder
+             if (state.isBackFace) {
+                 texture.wrapS = THREE.RepeatWrapping;
+                 texture.repeat.x = -1;
+             }
+             mesh = cylinderTargetMesh;
+        }
+
+        mesh.material.map = texture;
+        mesh.material.color.setHex(0xFFFFFF);
+        mesh.material.opacity = 1.0;
+        mesh.material.needsUpdate = true;
+
+        const score = calculateScore();
+        updateScoreUI(score);
+
+        document.getElementById('btn-reveal').classList.add('hidden');
+        document.getElementById('btn-next').classList.remove('hidden');
+    }
+
+    function clearInk() {
+        if(state.isRevealed) return;
+        ctx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+        state.strokes = [];
+    }
+    
+    // Toggle Mode
+    const modeBtn = document.getElementById('btn-mode');
+    modeBtn.addEventListener('click', () => {
+        state.mode = state.mode === 'cube' ? 'cylinder' : 'cube';
+        modeBtn.innerText = `Mode: ${state.mode}`;
+        initSceneObjects();
+        resetGame();
+    });
+
+    document.getElementById('btn-reveal').addEventListener('click', reveal);
+    document.getElementById('btn-next').addEventListener('click', resetGame);
+    document.getElementById('btn-clear').addEventListener('click', clearInk);
+
+    function animate() {
+        requestAnimationFrame(animate);
+        renderer.render(scene, camera);
+    }
+
+    // Init
+    resizeCanvases();
+    initSceneObjects();
+    resetGame();
+    animate();
+
+</script>
+</body>
+</html>
